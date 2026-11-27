@@ -1,0 +1,114 @@
+import ipaddress
+import math
+import pandas as pd  # Using pandas for table display
+
+def calculate_subnet_details(ip, required_hosts):
+    results = []
+    available_subnets = [ip]  # Start with the original IP network as the available subnet list
+
+    for index, hosts_needed in enumerate(required_hosts):
+        if not available_subnets:
+            print("Warning: No more IP space available for additional subnets.")
+            break
+
+        # Calculate the required number of bits for the hosts (+2 for network and broadcast addresses)
+        hosts_needed += 2
+        bits_needed = math.ceil(math.log2(hosts_needed))
+        subnet_prefix = 32 - bits_needed
+
+        # Find the next available subnet with enough space
+        current_network = None
+        for net in available_subnets:
+            if net.prefixlen <= subnet_prefix:
+                current_network = net
+                break
+
+        if current_network is None:
+            print(f"Error: Not enough IP space to allocate subnet #{index + 1} for {hosts_needed - 2} hosts.")
+            break
+
+        # Create the subnet with the required prefix length
+        subnets = list(current_network.subnets(new_prefix=subnet_prefix))
+        subnet = subnets[0]
+
+        # Remove the used subnet from available subnets and add new subnets from remaining space
+        available_subnets.remove(current_network)
+        available_subnets.extend(subnets[1:])
+
+        # Calculate subnet details
+        network_id = str(subnet.network_address)
+        broadcast_id = str(subnet.broadcast_address)
+        usable_range_start = str(list(subnet.hosts())[0]) if subnet.num_addresses > 2 else "N/A"
+        usable_range_end = str(list(subnet.hosts())[-1]) if subnet.num_addresses > 2 else "N/A"
+        subnet_mask = str(subnet.netmask)
+        total_network_bits = subnet.prefixlen
+        total_host_bits = 32 - subnet.prefixlen
+        total_hosts = subnet.num_addresses
+        usable_hosts = total_hosts - 2 if total_hosts > 2 else 0  # Subtract network and broadcast
+
+        # Append results
+        results.append([
+            index + 1,
+            str(subnet),
+            network_id,
+            broadcast_id,
+            f"{usable_range_start} - {usable_range_end}",
+            subnet_mask,
+            total_network_bits,
+            total_host_bits,
+            total_hosts,
+            usable_hosts
+        ])
+
+    return results
+
+def display_subnet_table(results):
+    if results:
+        headers = [
+            "Subnet #", "Subnet", "Network ID", "Broadcast ID", "Usable IP Range",
+            "Subnet Mask", "Total Network Bits", "Total Host Bits", "Total Hosts", "Usable Hosts"
+        ]
+        df = pd.DataFrame(results, columns=headers)
+        print(df.to_string(index=False))
+    else:
+        print("No subnet information available.")
+
+def main():
+    # Input: IP address
+    ip_input = input("Enter the IPv4 address with CIDR notation (e.g., 192.168.1.0/24): ")
+    try:
+        ip_network = ipaddress.ip_network(ip_input, strict=False)
+    except ValueError as e:
+        print(f"Invalid IP address or CIDR notation: {e}")
+        return
+
+    # Check if the user wants to create subnets
+    use_subnetting = input("Do you want to create subnets? (yes/no): ").strip().lower()
+    
+    if use_subnetting == 'yes':
+        required_hosts = []
+        try:
+            num_subnets = int(input("How many subnets do you need? "))
+            # Collect the host requirements for each subnet
+            for i in range(num_subnets):
+                hosts = int(input(f"Enter the number of hosts required for subnet {i+1}: "))
+                if hosts < 1:
+                    print("Host requirement must be greater than 0.")
+                    return
+                required_hosts.append(hosts)
+        except ValueError:
+            print("Please enter valid integers for the number of subnets and hosts.")
+            return
+
+        # Calculate subnets with VLSM
+        results = calculate_subnet_details(ip_network, required_hosts)
+    else:
+        # If no subnets are needed, calculate for the whole network
+        results = calculate_subnet_details(ip_network, [ip_network.num_addresses - 2])  # Full range hosts
+    
+    # Display the results in a table format
+    display_subnet_table(results)
+
+# Run the program
+if __name__ == "__main__":
+    main()
